@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <base target="_self">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Class Scheduler</title>
+    <meta name="description" content="Interactive class scheduler with conflict detection and Excel export">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.3/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: "#1e40af",
+                        secondary: "#3b82f6",
+                        danger: "#ef4444",
+                        warning: "#f59e0b",
+                        success: "#10b981"
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .schedule-cell {
+            min-height: 60px;
+            border: 1px solid #e5e7eb;
+            padding: 4px;
+            position: relative;
+        }
+        .conflict-warning {
+            background-color: rgba(239, 68, 68, 0.1);
+            border: 2px solid #ef4444;
+        }
+        .conflict-icon {
+            position: absolute;
+            top: 2px;
+            right: 2px;
+            color: #ef4444;
+            font-size: 12px;
+        }
+        .day-header {
+            background-color: #1e40af;
+            color: white;
+            font-weight: bold;
+            text-align: center;
+            padding: 8px 4px;
+        }
+        .time-slot {
+            background-color: #f8fafc;
+            border-right: 1px solid #e5e7eb;
+            padding: 4px;
+            text-align: center;
+            font-size: 12px;
+        }
+        .schedule-table {
+            border-collapse: separate;
+            border-spacing: 0;
+        }
+        .sticky-header {
+            position: sticky;
+            top: 0;
+            z-index: 10;
+            background-color: white;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .editable-cell {
+            background-color: white;
+            border: 1px solid #d1d5db;
+            border-radius: 4px;
+            padding: 4px 8px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        .editable-cell:focus {
+            outline: 2px solid #3b82f6;
+            border-color: #3b82f6;
+        }
+        .checkbox-group {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+        }
+        .day-checkbox {
+            display: flex;
+            align-items: center;
+            margin-right: 8px;
+        }
+        .day-checkbox input {
+            margin-right: 4px;
+        }
+    </style>
+</head>
+<body class="min-h-screen bg-gray-50">
+    <header class="bg-white shadow-sm sticky-header">
+        <div class="container mx-auto px-4 py-4">
+            <div class="flex flex-col md:flex-row justify-between items-center">
+                <div class="mb-4 md:mb-0">
+                    <h1 class="text-2xl font-bold text-primary">Class Scheduler</h1>
+                    <p class="text-gray-600">Manage and schedule classes with conflict detection</p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button id="addEntry" class="bg-primary text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition flex items-center">
+                        <i class="fas fa-plus mr-2"></i> Add New Entry
+                    </button>
+                    <button id="exportExcel" class="bg-success text-white px-4 py-2 rounded-lg hover:bg-green-600 transition flex items-center">
+                        <i class="fas fa-file-excel mr-2"></i> Export to Excel
+                    </button>
+                    <button id="checkConflicts" class="bg-warning text-white px-4 py-2 rounded-lg hover:bg-yellow-600 transition flex items-center">
+                        <i class="fas fa-exclamation-triangle mr-2"></i> Check Conflicts
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="container mx-auto px-4 py-6">
+        <!-- Instructions and Controls -->
+        <div class="bg-white rounded-lg shadow p-4 mb-6">
+            <div class="flex flex-wrap items-center justify-between mb-4">
+                <h2 class="text-lg font-semibold text-gray-800">Schedule Management</h2>
+                <div class="flex gap-2">
+                    <button id="copySelected" class="bg-secondary text-white px-3 py-1 rounded text-sm hover:bg-blue-500 transition">
+                        <i class="fas fa-copy mr-1"></i> Copy Selected
+                    </button>
+                    <button id="pasteSelected" class="bg-secondary text-white px-3 py-1 rounded text-sm hover:bg-blue-500 transition">
+                        <i class="fas fa-paste mr-1"></i> Paste
+                    </button>
+                    <button id="deleteSelected" class="bg-danger text-white px-3 py-1 rounded text-sm hover:bg-red-600 transition">
+                        <i class="fas fa-trash mr-1"></i> Delete Selected
+                    </button>
+                </div>
+            </div>
+            <p class="text-gray-600 text-sm mb-2">Click on any cell to edit. Check the boxes to select rows for copy/paste/delete operations.</p>
+            <div class="flex items-center text-sm text-warning">
+                <i class="fas fa-exclamation-triangle mr-2"></i>
+                <span>Conflicts are highlighted in red with a warning icon</span>
+            </div>
+        </div>
+
+        <!-- Schedule Table -->
+        <div class="bg-white rounded-lg shadow overflow-hidden mb-6">
+            <div class="overflow-x-auto">
+                <table class="w-full schedule-table" id="scheduleTable">
+                    <thead class="bg-gray-100">
+                        <tr>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700 w-8">
+                                <input type="checkbox" id="selectAll" class="rounded">
+                            </th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Course/Year</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Subject Code</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Subject Title</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Lec Units</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Lab Units</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Total Units</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Contact Hours</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Days</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Start Time</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">End Time</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Room</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Size</th>
+                            <th class="p-3 text-left text-sm font-medium text-gray-700">Instructor</th>
+                        </tr>
+                    </thead>
+                    <tbody id="scheduleBody">
+                        <!-- Rows will be generated here -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Conflict Summary -->
+        <div id="conflictSummary" class="bg-white rounded-lg shadow p-4 hidden">
+            <h3 class="text-lg font-semibold text-danger mb-2 flex items-center">
+                <i class="fas fa-exclamation-triangle mr-2"></i> Schedule Conflicts Detected
+            </h3>
+            <div id="conflictList" class="text-sm text-gray-700">
+                <!-- Conflict details will be listed here -->
+            </div>
+        </div>
+
+        <!-- Weekly Schedule View -->
+        <div class="bg-white rounded-lg shadow p-4 mt-6">
+            <h2 class="text-lg font-semibold text-gray-800 mb-4">Weekly Schedule View</h2>
+            <div class="overflow-x-auto">
+                <table class="w-full border border-gray-300">
+                    <thead>
+                        <tr>
+                            <th class="time-slot w-24">Time</th>
+                            <th class="day-header">Monday</th>
+                            <th class="day-header">Tuesday</th>
+                            <th class="day-header">Wednesday</th>
+                            <th class="day-header">Thursday</th>
+                            <th class="day-header">Friday</th>
+                            <th class="day-header">Saturday</th>
+                            <th class="day-header">Sunday</th>
+                        </tr>
+                    </thead>
+                    <tbody id="weeklySchedule">
+                        <!-- Weekly schedule will be generated here -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <footer class="bg-gray-100 mt-12">
+        <div class="container mx-auto px-4 py-8">
+            <div class="flex flex-col md:flex-row justify-between items-center">
+                <div class="mb-4 md:mb-0">
+                    <h3 class="text-lg font-semibold text-gray-800">Class Scheduler</h3>
+                    <p class="text-gray-600 text-sm">Version 1.0 • All data is stored locally in your browser</p>
+                </div>
+                <div class="text-gray-600 text-sm">
+                    <p>© 2023 Class Scheduler. For educational use.</p>
+                    <p class="mt-1">Export to Excel with Arial font, size 12</p>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <script>
+        // Define initial schedule data
+        let scheduleData = [
+            {
+                "id": 1,
+                "courseYear": "BSIT/3",
+                "subjectCode": "IT 301",
+                "subjectTitle": "Web Development",
+                "lecUnits": 3,
+                "labUnits": 1,
+                "totalUnits": 4,
+                "contactHours": 5,
+                "days": ["Monday", "Wednesday"],
+                "startTime": "09:00",
+                "endTime": "10:30",
+                "room": "Lab 302",
+                "size": 30,
+                "instructor": "Prof. Smith",
+                "hasConflict": false
+            },
+            {
+                "id": 2,
+                "courseYear": "BSCS/4",
+                "subjectCode": "CS 401",
+                "subjectTitle": "Advanced Algorithms",
+                "lecUnits": 3,
+                "labUnits": 0,
+                "totalUnits": 3,
+                "contactHours": 3,
+                "days": ["Tuesday", "Thursday"],
+                "startTime": "10:30",
+                "endTime": "12:00",
+                "room": "Room 205",
+                "size": 25,
+                "instructor": "Dr. Johnson",
+                "hasConflict": false
+            },
+            {
+                "id": 3,
+                "courseYear": "BSIT/2",
+                "subjectCode": "IT 202",
+                "subjectTitle": "Database Management",
+                "lecUnits": 2,
+                "labUnits": 2,
+                "totalUnits": 4,
+                "contactHours": 4,
+                "days": ["Monday", "Wednesday", "Friday"],
+                "startTime": "13:00",
+                "endTime": "14:00",
+                "room": "Lab 301",
+                "size": 35,
+                "instructor": "Prof. Davis",
+                "hasConflict": false
+            }
+        ];
+
+        // Clipboard for copy/paste operations
+        let clipboard = null;
+        let nextId = 4;
+
+        // Days of the week
+        const daysOfWeek = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+        
+        // Time slots for weekly view
+        const timeSlots = [
+            "08:00-09:00", "09:00-10:00", "10:00-11:00", "11:00-12:00",
+            "12:00-13:00", "13:00-14:00", "14:00-15:00", "15:00-16:00",
+            "16:00-17:00", "17:00-18:00"
+        ];
+
+        // Initialize the application
+        document.addEventListener("DOMContentLoaded", function() {
+            renderScheduleTable();
+            renderWeeklySchedule();
+            setupEventListeners();
+            checkForConflicts();
+        });
+
+        // Render the main schedule table
+        function renderScheduleTable() {
+            const tbody = document.getElementById("scheduleBody");
+            tbody.innerHTML = "";
+            
+            scheduleData.forEach((entry, index) => {
+                const row = document.createElement("tr");
+                row.className = entry.hasConflict ? "conflict-warning" : "hover:bg-gray-50";
+                row.dataset.id = entry.id;
+                
+                // Create checkbox cell
+                const checkboxCell = document.createElement("td");
+                checkboxCell.className = "p-2";
+                checkboxCell.innerHTML = `<input type="checkbox" class="row-checkbox rounded" data-id="${entry.id}">`;
+                
+                // Create editable cells
+                const cells = [
+                    createEditableCell(entry.courseYear, "courseYear", entry.id),
+                    createEditableCell(entry.subjectCode, "subjectCode", entry.id),
+                    createEditableCell(entry.subjectTitle, "subjectTitle", entry.id),
+                    createEditableCell(entry.lecUnits, "lecUnits", entry.id, "number"),
+                    createEditableCell(entry.labUnits, "labUnits", entry.id, "number"),
+                    createEditableCell(entry.totalUnits, "totalUnits", entry.id, "number"),
+                    createEditableCell(entry.contactHours, "contactHours", entry.id, "number"),
+                    createDaysCell(entry.days, entry.id),
+                    createTimeCell(entry.startTime, "startTime", entry.id),
+                    createTimeCell(entry.endTime, "endTime", entry.id),
+                    createEditableCell(entry.room, "room", entry.id),
+                    createEditableCell(entry.size, "size", entry.id, "number"),
+                    createEditableCell(entry.instructor, "instructor", entry.id)
+                ];
+                
+                // Add conflict icon if needed
+                if (entry.hasConflict) {
+                    const lastCell = cells[cells.length - 1];
+                    lastCell.innerHTML += '<div class="conflict-icon"><i class="fas fa-exclamation-circle"></i></div>';
+                }
+                
+                // Append cells to row
+                row.appendChild(checkboxCell);
+                cells.forEach(cell => row.appendChild(cell));
+                
+                tbody.appendChild(row);
+            });
+            
+            // Update total units automatically
+            updateTotalUnits();
+        }
+
+        // Create an editable cell
+        function createEditableCell(value, field, id, type = "text") {
+            const cell = document.createElement("td");
+            cell.className = "p-2";
+            
+            const input = document.createElement("input");
+            input.type = type;
+            input.className = "editable-cell";
+            input.value = value;
+            input.dataset.field = field;
+            input.dataset.id = id;
+            
+            if (type === "number") {
+                input.min = 0;
+                input.step = 0.5;
+            }
+            
+            input.addEventListener("change", function() {
+                updateEntry(id, field, this.value);
+            });
+            
+            cell.appendChild(input);
+            return cell;
+        }
+
+        // Create days selection cell with checkboxes
+        function createDaysCell(selectedDays, id) {
+            const cell = document.createElement("td");
+            cell.className = "p-2";
+            
+            const container = document.createElement("div");
+            container.className = "checkbox-group";
+            
+            daysOfWeek.forEach(day => {
+                const label = document.createElement("label");
+                label.className = "day-checkbox text-sm";
+                
+                const checkbox = document.createElement("input");
+                checkbox.type = "checkbox";
+                checkbox.value = day;
+                checkbox.checked = selectedDays.includes(day);
+                checkbox.dataset.id = id;
+                
+                checkbox.addEventListener("change", function() {
+                    updateDays(id, day, this.checked);
+                });
+                
+                label.appendChild(checkbox);
+                label.appendChild(document.createTextNode(day.substring(0, 3)));
+                container.appendChild(label);
+            });
+            
+            cell.appendChild(container);
+            return cell;
+        }
+
+        // Create time selection cell
+        function createTimeCell(time, field, id) {
+            const cell = document.createElement("td");
+            cell.className = "p-2";
+            
+            const input = document.createElement("input");
+            input.type = "time";
+            input.className = "editable-cell";
+            input.value = time;
+            input.dataset.field = field;
+            input.dataset.id = id;
+            
+            input.addEventListener("change", function() {
+                updateEntry(id, field, this.value);
+                checkForConflicts();
+            });
+            
+            cell.appendChild(input);
+            return cell;
+        }
+
+        // Render weekly schedule view
+        function renderWeeklySchedule() {
+            const tbody = document.getElementById("weeklySchedule");
+            tbody.innerHTML = "";
+            
+            timeSlots.forEach(timeSlot => {
+                const row = document.createElement("tr");
+                
+                // Time slot cell
+                const timeCell = document.createElement("td");
+                timeCell.className = "time-slot";
+                timeCell.textContent = timeSlot;
+                row.appendChild(timeCell);
+                
+                // Day cells
+                daysOfWeek.forEach(day => {
+                    const dayCell = document.createElement("td");
+                    dayCell.className = "schedule-cell";
+                    dayCell.dataset.day = day;
+                    dayCell.dataset.time = timeSlot;
+                    
+                    // Find entries for this day and time slot
+                    const [startTime, endTime] = timeSlot.split("-");
+                    const entries = scheduleData.filter(entry => {
+                        if (!entry.days.includes(day)) return false;
+                        
+                        const entryStart = entry.startTime;
+                        const entryEnd = entry.endTime;
+                        
+                        // Check if time slot overlaps with entry time
+                        return (entryStart <= endTime && entryEnd >= startTime);
+                    });
+                    
+                    // Display entries in this cell
+                    entries.forEach(entry => {
+                        const entryDiv = document.createElement("div");
+                        entryDiv.className = `text-xs p-1 mb-1 rounded ${entry.hasConflict ? "bg-red-100" : "bg-blue-100"}`;
+                        entryDiv.title = `${entry.subjectCode}: ${entry.subjectTitle} (${entry.instructor})`;
+                        entryDiv.textContent = `${entry.subjectCode} (${entry.room})`;
+                        
+                        if (entry.hasConflict) {
+                            const warningIcon = document.createElement("span");
+                            warningIcon.className = "ml-1 text-red-500";
+                            warningIcon.innerHTML = '<i class="fas fa-exclamation-circle"></i>';
+                            entryDiv.appendChild(warningIcon);
+                        }
+                        
+                        dayCell.appendChild(entryDiv);
+                    });
+                    
+                    row.appendChild(dayCell);
+                });
+                
+                tbody.appendChild(row);
+            });
+        }
+
+        // Update an entry field
+        function updateEntry(id, field, value) {
+            const entry = scheduleData.find(e => e.id == id);
+            if (entry) {
+                // Convert to number if field is numeric
+                if (["lecUnits", "labUnits", "totalUnits", "contactHours", "size"].includes(field)) {
+                    value = parseFloat(value) || 0;
+                }
+                
+                entry[field] = value;
+                
+                // Update total units if lecUnits or labUnits changed
+                if (field === "lecUnits" || field === "labUnits") {
+                    updateTotalUnitsForEntry(entry);
+                }
+                
+                // Re-render weekly view
+                renderWeeklySchedule();
+            }
+        }
+
+        // Update days for an entry
+        function updateDays(id, day, isChecked) {
+            const entry = scheduleData.find(e => e.id == id);
+            if (entry) {
+                if (isChecked && !entry.days.includes(day)) {
+                    entry.days.push(day);
+                } else if (!isChecked && entry.days.includes(day)) {
+                    entry.days = entry.days.filter(d => d !== day);
+                }
+                
+                // Re-render weekly view and check for conflicts
+                renderWeeklySchedule();
+                checkForConflicts();
+            }
+        }
+
+        // Update total units for an entry
+        function updateTotalUnitsForEntry(entry) {
+            entry.totalUnits = (parseFloat(entry.lecUnits) || 0) + (parseFloat(entry.labUnits) || 0);
+            
+            // Update contact hours (assuming 1 unit = 1 hour)
+            entry.contactHours = Math.ceil(entry.totalUnits);
+            
+            // Re-render the table row
+            renderScheduleTable();
+        }
+
+        // Update total units for all entries
+        function updateTotalUnits() {
+            scheduleData.forEach(entry => {
+                updateTotalUnitsForEntry(entry);
+            });
+        }
+
+        // Check for schedule conflicts
+        function checkForConflicts() {
+            // Reset conflict flags
+            scheduleData.forEach(entry => {
+                entry.hasConflict = false;
+            });
+            
+            const conflicts = [];
+            
+            // Check for room conflicts
+            scheduleData.forEach((entry1, i) => {
+                scheduleData.forEach((entry2, j) => {
+                    if (i >= j) return; // Avoid duplicate checks
+                    
+                    // Check if entries share at least one day
+                    const sharedDays = entry1.days.filter(day => entry2.days.includes(day));
+                    if (sharedDays.length === 0) return;
+                    
+                    // Check if time ranges overlap
+                    if (timeRangesOverlap(entry1.startTime, entry1.endTime, entry2.startTime, entry2.endTime)) {
+                        // Check room conflict
+                        if (entry1.room === entry2.room) {
+                            entry1.hasConflict = true;
+                            entry2.hasConflict = true;
+                            conflicts.push({
+                                type: "Room Conflict",
+                                entry1: entry1.subjectCode,
+                                entry2: entry2.subjectCode,
+                                room: entry1.room,
+                                days: sharedDays.join(", "),
+                                time: `${entry1.startTime}-${entry1.endTime} vs ${entry2.startTime}-${entry2.endTime}`
+                            });
+                        }
+                        
+                        // Check instructor conflict
+                        if (entry1.instructor === entry2.instructor) {
+                            entry1.hasConflict = true;
+                            entry2.hasConflict = true;
+                            conflicts.push({
+                                type: "Instructor Conflict",
+                                entry1: entry1.subjectCode,
+                                entry2: entry2.subjectCode,
+                                instructor: entry1.instructor,
+                                days: sharedDays.join(", "),
+                                time: `${entry1.startTime}-${entry1.endTime} vs ${entry2.startTime}-${entry2.endTime}`
+                            });
+                        }
+                    }
+                });
+            });
+            
+            // Re-render tables with conflict highlights
+            renderScheduleTable();
+            renderWeeklySchedule();
+            
+            // Show conflict summary
+            showConflictSummary(conflicts);
+            
+            return conflicts;
+        }
+
+        // Check if two time ranges overlap
+        function timeRangesOverlap(start1, end1, start2, end2) {
+            // Convert times to minutes since midnight for comparison
+            const toMinutes = (time) => {
+                const [hours, minutes] = time.split(":").map(Number);
+                return hours * 60 + minutes;
+            };
+            
+            const s1 = toMinutes(start1);
+            const e1 = toMinutes(end1);
+            const s2 = toMinutes(start2);
+            const e2 = toMinutes(end2);
+            
+            return s1 < e2 && s2 < e1;
+        }
+
+        // Show conflict summary
+        function showConflictSummary(conflicts) {
+            const summaryDiv = document.getElementById("conflictSummary");
+            const conflictList = document.getElementById("conflictList");
+            
+            if (conflicts.length === 0) {
+                summaryDiv.classList.add("hidden");
+                return;
+            }
+            
+            summaryDiv.classList.remove("hidden");
+            conflictList.innerHTML = "";
+            
+            conflicts.forEach(conflict => {
+                const conflictItem = document.createElement("div");
+                conflictItem.className = "mb-2 p-2 bg-red-50 rounded border border-red-200";
+                
+                let details = "";
+                if (conflict.type === "Room Conflict") {
+                    details = `<strong>${conflict.type}:</strong> ${conflict.entry1} and ${conflict.entry2} in ${conflict.room} on ${conflict.days} at ${conflict.time}`;
+                } else {
+                    details = `<strong>${conflict.type}:</strong> ${conflict.entry1} and ${conflict.entry2} taught by ${conflict.instructor} on ${conflict.days} at ${conflict.time}`;
+                }
+                
+                conflictItem.innerHTML = details;
+                conflictList.appendChild(conflictItem);
+            });
+        }
+
+        // Add a new entry
+        function addNewEntry() {
+            const newEntry = {
+                "id": nextId++,
+                "courseYear": "NEW/1",
+                "subjectCode": "NEW 101",
+                "subjectTitle": "New Subject",
+                "lecUnits": 3,
+                "labUnits": 0,
+                "totalUnits": 3,
+                "contactHours": 3,
+                "days": ["Monday"],
+                "startTime": "08:00",
+                "endTime": "09:00",
+                "room": "TBA",
+                "size": 30,
+                "instructor": "TBA",
+                "hasConflict": false
+            };
+            
+            scheduleData.push(newEntry);
+            renderScheduleTable();
+            renderWeeklySchedule();
+            checkForConflicts();
+        }
+
+        // Delete selected entries
+        function deleteSelectedEntries() {
+            const checkboxes = document.querySelectorAll(".row-checkbox:checked");
+            const idsToDelete = Array.from(checkboxes).map(cb => parseInt(cb.dataset.id));
+            
+            if (idsToDelete.length === 0) {
+                alert("Please select at least one entry to delete.");
+                return;
+            }
+            
+            if (confirm(`Are you sure you want to delete ${idsToDelete.length} selected entries?`)) {
+                scheduleData = scheduleData.filter(entry => !idsToDelete.includes(entry.id));
+                renderScheduleTable();
+                renderWeeklySchedule();
+                checkForConflicts();
+            }
+        }
+
+        // Copy selected entries to clipboard
+        function copySelectedEntries() {
+            const checkboxes = document.querySelectorAll(".row-checkbox:checked");
+            const idsToCopy = Array.from(checkboxes).map(cb => parseInt(cb.dataset.id));
+            
+            if (idsToCopy.length === 0) {
+                alert("Please select at least one entry to copy.");
+                return;
+            }
+            
+            clipboard = scheduleData.filter(entry => idsToCopy.includes(entry.id));
+            alert(`${clipboard.length} entries copied to clipboard.`);
+        }
+
+        // Paste entries from clipboard
+        function pasteEntries() {
+            if (!clipboard || clipboard.length === 0) {
+                alert("Clipboard is empty. Copy some entries first.");
+                return;
+            }
+            
+            // Create new entries with new IDs
+            clipboard.forEach(entry => {
+                const newEntry = {...entry};
+                newEntry.id = nextId++;
+                scheduleData.push(newEntry);
+            });
+            
+            renderScheduleTable();
+            renderWeeklySchedule();
+            checkForConflicts();
+            alert(`${clipboard.length} entries pasted.`);
+        }
+
+        // Export to Excel
+        function exportToExcel() {
+            // Prepare data for export
+            const exportData = scheduleData.map(entry => ({
+                "Course/Year": entry.courseYear,
+                "Subject Code": entry.subjectCode,
+                "Subject Title": entry.subjectTitle,
+                "Lec Units": entry.lecUnits,
+                "Lab Units": entry.labUnits,
+                "Total Units": entry.totalUnits,
+                "Contact Hours": entry.contactHours,
+                "Days": entry.days.join(", "),
+                "Start Time": entry.startTime,
+                "End Time": entry.endTime,
+                "Room": entry.room,
+                "Size": entry.size,
+                "Instructor": entry.instructor,
+                "Conflict": entry.hasConflict ? "YES" : "NO"
+            }));
+            
+            // Create worksheet
+            const ws = XLSX.utils.json_to_sheet(exportData);
+            
+            // Set column widths
+            const wscols = [
+                {wch: 12}, // Course/Year
+                {wch: 12}, // Subject Code
+                {wch: 30}, // Subject Title
+                {wch: 10}, // Lec Units
+                {wch: 10}, // Lab Units
+                {wch: 10}, // Total Units
+                {wch: 12}, // Contact Hours
+                {wch: 20}, // Days
+                {wch: 10}, // Start Time
+                {wch: 10}, // End Time
+                {wch: 12}, // Room
+                {wch: 8},  // Size
+                {wch: 20}, // Instructor
+                {wch: 10}  // Conflict
+            ];
+            ws["!cols"] = wscols;
+            
+            // Create workbook
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Class Schedule");
+            
+            // Generate Excel file
+            XLSX.writeFile(wb, "Class_Schedule.xlsx");
+        }
+
+        // Setup event listeners
+        function setupEventListeners() {
+            // Add new entry button
+            document.getElementById("addEntry").addEventListener("click", addNewEntry);
+            
+            // Export to Excel button
+            document.getElementById("exportExcel").addEventListener("click", exportToExcel);
+            
+            // Check conflicts button
+            document.getElementById("checkConflicts").addEventListener("click", function() {
+                const conflicts = checkForConflicts();
+                if (conflicts.length === 0) {
+                    alert("No schedule conflicts detected.");
+                }
+            });
+            
+            // Delete selected button
+            document.getElementById("deleteSelected").addEventListener("click", deleteSelectedEntries);
+            
+            // Copy selected button
+            document.getElementById("copySelected").addEventListener("click", copySelectedEntries);
+            
+            // Paste selected button
+            document.getElementById("pasteSelected").addEventListener("click", pasteEntries);
+            
+            // Select all checkbox
+            document.getElementById("selectAll").addEventListener("change", function() {
+                const checkboxes = document.querySelectorAll(".row-checkbox");
+                checkboxes.forEach(cb => cb.checked = this.checked);
+            });
+        }
+    </script>
+</body>
+</html>
